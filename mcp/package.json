@@ -1,0 +1,13 @@
+{
+  "name": "mcp",
+  "version": "1.0.0",
+  "description": "Orchestration MCP Server",
+  "license": "ISC",
+  "author": "CJ",
+  "type": "commonjs",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "echo \"starting mcp test\""
+  }
+}

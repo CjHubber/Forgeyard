@@ -1,0 +1,10 @@
+services:
+  claude: 
+    build: ./claude
+    networks:
+      - internal
+
+  mcp:
+    build: ./mcp
+    networks:
+      - internal
