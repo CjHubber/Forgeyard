@@ -4,4 +4,4 @@ WORKDIR /root
 
 RUN npm install -g @anthropic-ai/claude-code
 
-CMD ['claude']
+CMD ["claude"]

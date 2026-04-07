@@ -1,10 +1,30 @@
 services:
-  claude: 
+  claude:
     build: ./claude
     networks:
       - internal
+    environment:
+      - CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN}
+    stdin_open: true
+    tty: true
 
   mcp:
     build: ./mcp
     networks:
       - internal
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - CONTROL_API_SECRET=${CONTROL_API_SECRET}
+      - COMPOSE_NETWORK=forgeyard_internal
+      - APP_IMAGE=forgeyard-app
+
+  app:
+    build: ./app
+    image: forgeyard-app
+    networks:
+      - internal
+
+networks:
+  internal:
+    driver: bridge
