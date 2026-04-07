@@ -1,8 +1,20 @@
 {
-  "mcpServers": {
-    "forge": {
-      "type": "http",
-      "url": "http://mcp:3000"
+  "projects": {
+    "/root": {
+      "allowedTools": [],
+      "mcpContextUris": [],
+      "mcpServers": {
+        "forge": {
+          "type": "http",
+          "url": "http://mcp:3000/mcp"
+        }
+      },
+      "enabledMcpjsonServers": [],
+      "disabledMcpjsonServers": [],
+      "hasTrustDialogAccepted": true,
+      "projectOnboardingSeenCount": 0,
+      "hasClaudeMdExternalIncludesApproved": false,
+      "hasClaudeMdExternalIncludesWarningShown": false
     }
   }
 }

@@ -3,8 +3,6 @@ services:
     build: ./claude
     networks:
       - internal
-    environment:
-      - CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN}
     stdin_open: true
     tty: true
 

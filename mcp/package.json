@@ -10,7 +10,7 @@
     "start": "node index.js",
     "test": "echo \"starting mcp test\""
   },
-   "dependencies": {
+    "dependencies": {
     "express": "^4.18.2"
   }
 }
