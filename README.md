@@ -198,3 +198,11 @@ forgeyard/
 ## Known issues
 
 **Duplicate app-1 on first spawn.** The compose `app` service definition builds and tags the base image but also starts an `app-1` container. When Claude spawns its first environment it collides with that name. Teardown the compose app container before letting Claude spawn, or rename the compose service to avoid the conflict. This will be resolved in a follow-up.
+
+## Security notice
+
+Forgeyard is a local development tool and is not ready for production use. 
+The control API secret is a shared static token, the Docker socket is mounted 
+into the orchestration layer, the endpoints still use 'x-header*' authorization and spawned containers run without resource limits 
+or network egress restrictions. Do not expose this to the internet or run it in 
+a multi-tenant environment.
