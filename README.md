@@ -29,11 +29,12 @@ Three CLI apps built autonomously by Claude across isolated environments:
 ![Environments](docs/environments.png)
 *Claude managing three live environments simultaneously*
 
+![Test Results](docs/tests.png)
+*35 tests across all three apps — all green*
+
 ![Todo CLI](docs/todo.png)  
 *Todo CLI running in app-2, built and tested by Claude*
 
-![Test Results](docs/tests.png)
-*35 tests across all three apps — all green*
 
 ## Architecture
 
