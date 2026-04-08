@@ -10,7 +10,7 @@ Conceptually similar to what Devin and Copilot Workspace do commercially, built 
 
 Forgeyard runs two persistent services: a Claude Code agent and a Forge MCP server. Claude writes code. The Forge server owns all infrastructure — it's the only service with Docker socket access, and it's responsible for spawning, introspecting, and tearing down application environments on demand.
 
-Each application environment is a pair of containers: a Node app container exposing a thin HTTP control API, and a dedicated Mongo instance with its own named volume. Claude reaches app environments over the internal Compose network via the control API. It never touches Docker directly.
+Each application environment is a pair of containers: a Node app container exposing a thin HTTP control API, and a dedicated Mongo instance with its own named volume. Claude reaches app environments directly over the internal Compose network via the control API. It never touches Docker directly.
 
 ```
 claude ──── HTTP ──────────────────► app-1 (control API)
@@ -26,32 +26,46 @@ claude ──── HTTP ──────────────────�
 
 ### Services
 
-**claude** — Claude Code agent container. Authenticates via OAuth token. Communicates with app environments over HTTP and with the Forge server via MCP. No Docker socket access, no host bind mounts.
+**claude** — Claude Code agent container. Authenticates via OAuth token. Communicates with app environments over HTTP using the control API secret injected at runtime. Communicates with Forge via MCP. No Docker socket access, no host bind mounts.
 
-**forge** — The MCP server and Docker control plane. Exposes a small HTTP API wrapping Docker CLI calls. Owns the spawn gate — enforces environment caps and sequential naming. The only service with docker.sock access.
+**forge** — The MCP server and Docker control plane. Exposes MCP tools and a REST API wrapping Docker CLI calls. Owns the spawn gate — enforces environment caps and collision-safe sequential naming. The only service with docker.sock access.
 
-**app-N** — Ephemeral Node environments spawned by Forge. Each exposes a control API with four endpoints: `/write`, `/read`, `/exec`, `/tree`. Auth via shared secret. Paired with a dedicated Mongo instance.
+**app-N** — Ephemeral Node environments spawned by Forge. Each exposes a control API with four endpoints: `/write`, `/read`, `/exec`, `/tree`. Auth via shared secret injected at spawn time. Paired with a dedicated Mongo instance.
 
 **mongo-N** — Dedicated Mongo instance per app environment. Connected to its app container on the internal network. Backed by a named volume that persists until the environment is explicitly torn down.
 
 ---
 
-## Forge MCP API
+## Forge API
+
+### MCP tools
+
+Claude interacts with Forge via MCP over HTTP. Three tools are exposed:
+
+| Tool | Description |
+|------|-------------|
+| `list_environments` | List all live app environments |
+| `spawn_environment` | Spawn a new app + mongo container pair |
+| `teardown_environment` | Stop and remove an environment by id |
+
+### REST endpoints
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/health` | Liveness check |
-| `GET` | `/environments` | List all live app environments |
-| `POST` | `/environments/spawn` | Spawn a new app + mongo pair |
+| `GET` | `/mcp` | MCP tool manifest |
+| `POST` | `/mcp` | MCP tool invocation |
+| `GET` | `/environments` | List all live environments |
+| `POST` | `/environments/spawn` | Spawn a new environment |
 | `DELETE` | `/environments/:id` | Tear down an environment and its volume |
 
-Environments are labeled at spawn time (`platform.env=true`, `platform.id=N`) so Forge can introspect live state directly from Docker — no external registry needed.
+Environments are labeled at spawn time (`platform.env=true`, `platform.role=app|mongo`, `platform.id=N`) so Forge can introspect live state directly from Docker — no external registry needed. ID assignment filters by `platform.role=app` only, preventing mongo containers from causing naming collisions.
 
 ---
 
-## App Control API
+## App control API
 
-Each app environment exposes a control API on port 3000 authenticated via `CONTROL_API_SECRET`.
+Each app environment exposes a control API on port 3000 authenticated via `x-secret` header.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -80,19 +94,18 @@ cd forgeyard
 cp .env.example .env
 ```
 
-Generate your Claude OAuth token. This spins up the Claude container interactively — no local Claude install needed:
+Generate a control API secret:
 
 ```bash
-docker compose run --rm claude claude setup-token
+openssl rand -hex 32
 ```
 
-Copy the token into `.env`. The token lasts approximately one year. Every user generates their own the same way.
+Fill in `.env`:
 
-Fill in the remaining variables:
-
-```bash
-CLAUDE_CODE_OAUTH_TOKEN=your_token_here
+```
 CONTROL_API_SECRET=your_secret_here
+COMPOSE_NETWORK=forgeyard_internal
+APP_IMAGE=forgeyard-app
 ```
 
 ### Run
@@ -101,16 +114,25 @@ CONTROL_API_SECRET=your_secret_here
 docker compose up --build
 ```
 
+On first run, exec into the Claude container and complete the auth flow:
+
+```bash
+docker compose exec -it claude /bin/bash
+claude
+```
+
+Follow the browser auth flow. Once authenticated Claude will have access to the Forge MCP tools and full context of the platform via `CLAUDE.md`.
+
 ---
 
 ## Environment variables
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `CLAUDE_CODE_OAUTH_TOKEN` | Yes | OAuth token from `claude setup-token` |
-| `CONTROL_API_SECRET` | Yes | Shared secret between Forge and app containers |
-| `COMPOSE_NETWORK` | No | Internal network name (default: `docker-claude_internal`) |
-| `APP_IMAGE` | No | App base image name (default: `docker-claude-app`) |
+| `CONTROL_API_SECRET` | Yes | Shared secret between Claude, Forge, and app containers |
+| `COMPOSE_NETWORK` | Yes | Internal network name — matches your project directory name |
+| `APP_IMAGE` | Yes | App base image name built by Compose |
+| `MAX_ENVS` | No | Max concurrent environments (default: 5) |
 
 ---
 
@@ -119,15 +141,20 @@ docker compose up --build
 ```
 forgeyard/
 ├── app/
-│   ├── Dockerfile        # Node app base image with control API
+│   ├── Dockerfile        # node:20-slim, curl, control API
+│   ├── index.js          # Control API — write, read, exec, tree
 │   └── package.json
 ├── claude/
-│   └── Dockerfile        # Claude Code agent
+│   ├── CLAUDE.md         # Platform context injected at Claude startup
+│   ├── Dockerfile        # node:20, curl, Claude Code, MCP config
+│   └── settings.json     # MCP server config — copied to /root/.claude/settings.json
 ├── mcp/
-│   ├── Dockerfile        # Forge MCP server
-│   ├── index.js
+│   ├── Dockerfile        # node:20-slim, curl, docker CLI
+│   ├── index.js          # Forge MCP server and Docker control plane
 │   └── package.json
+├── .env
 ├── .env.example
+├── .gitignore
 └── compose.yml
 ```
 
@@ -137,12 +164,24 @@ forgeyard/
 
 **Host is fully protected.** No socket mounting on Claude, no bind mounts to the host filesystem. The host runs Docker and nothing else.
 
-**Claude never touches Docker infrastructure.** Forge owns all privileged operations. Claude declares intent; Forge acts on it.
+**Claude never touches Docker infrastructure.** Forge owns all privileged operations. Claude declares intent via MCP tools or REST; Forge acts on it.
 
 **Spawn gate.** Forge enforces a configurable environment cap before executing any spawn. A 429 is returned if the cap is reached, preventing runaway agent behavior.
+
+**Collision-safe ID assignment.** Environment IDs are derived by inspecting only app-role containers, not mongo containers. This prevents ID collisions when multiple environments exist.
 
 **No external registry.** Environment state is derived directly from Docker via labeled container introspection. No database, no sidecar, no sync issues.
 
 **Control API over volumes.** Cross-container file operations go through the HTTP control API, not shared volumes or SSH. Cleaner, auditable, and consistent with the HTTP-only communication model.
 
 **Per-environment Mongo.** Each app environment gets its own Mongo instance and named volume. Environments are fully isolated from each other.
+
+**Secret injection at runtime.** The control API secret is passed to Claude and app containers via environment variables at compose time — Claude can authenticate directly against app container control APIs without routing through Forge.
+
+**Platform context via CLAUDE.md.** Claude reads `CLAUDE.md` at startup, giving it full awareness of the Forge API surface, control API endpoints, and expected workflow without requiring manual instruction each session.
+
+---
+
+## Known issues
+
+**Duplicate app-1 on first spawn.** The compose `app` service definition builds and tags the base image but also starts an `app-1` container. When Claude spawns its first environment it collides with that name. Teardown the compose app container before letting Claude spawn, or rename the compose service to avoid the conflict. This will be resolved in a follow-up.

@@ -6,6 +6,8 @@ WORKDIR /root
 
 RUN npm install -g @anthropic-ai/claude-code
 
+COPY CLAUDE.md /root/CLAUDE.md           
+
 COPY settings.json /root/.claude/settings.json
 
 CMD ["claude"]
