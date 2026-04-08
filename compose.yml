@@ -3,6 +3,8 @@ services:
     build: ./claude
     networks:
       - internal
+    environment:
+      - CONTROL_API_SECRET=${CONTROL_API_SECRET}
     stdin_open: true
     tty: true
 
