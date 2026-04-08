@@ -26,9 +26,9 @@ claude ──── HTTP ──────────────────�
 
 ### Services
 
-**claude** — Claude Code agent container. Authenticates via OAuth token. Communicates with app environments over HTTP using the control API secret injected at runtime. Communicates with Forge via MCP. No Docker socket access, no host bind mounts.
+**claude** — Claude Code agent container. Authenticates via CLI login flow. Communicates with app environments over HTTP using the control API secret injected at runtime. Communicates with Forge via MCP.
 
-**forge** — The MCP server and Docker control plane. Exposes MCP tools and a REST API wrapping Docker CLI calls. Owns the spawn gate — enforces environment caps and collision-safe sequential naming. The only service with docker.sock access.
+**forge** — The MCP server and Docker control plane. Exposes MCP tools and a REST API wrapping Docker CLI calls. Owns the spawn gate — enforces environment caps and sequential naming. 
 
 **app-N** — Ephemeral Node environments spawned by Forge. Each exposes a control API with four endpoints: `/write`, `/read`, `/exec`, `/tree`. Auth via shared secret injected at spawn time. Paired with a dedicated Mongo instance.
 
@@ -81,8 +81,6 @@ Each app environment exposes a control API on port 3000 authenticated via `x-sec
 ### Prerequisites
 
 - Docker
-
-That's it. Nothing is installed on the host.
 
 ### Setup
 
