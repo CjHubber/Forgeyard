@@ -206,3 +206,7 @@ The control API secret is a shared static token, the Docker socket is mounted
 into the orchestration layer, the endpoints still use 'x-header*' authorization and spawned containers run without resource limits 
 or network egress restrictions. Do not expose this to the internet or run it in 
 a multi-tenant environment.
+
+No seriously. The Docker socket mounted into the Forge container is accessible to Claude via 
+the /exec endpoint on the MCP server's filesystem. Claude can potentially 
+discover and interact with Docker directly if prompted to do so.
