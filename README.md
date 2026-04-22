@@ -10,11 +10,11 @@ Conceptually similar to what Devin and Copilot Workspace do commercially, built 
 
 Forgeyard runs two persistent services: a Claude Code agent and a Forge MCP server. Claude writes code. The Forge server owns all infrastructure — it's the only service with Docker socket access, and it's responsible for spawning, introspecting, and tearing down application environments on demand.
 
-Each application environment is a pair of containers: a Node app container exposing a thin HTTP control API, and a dedicated Mongo instance with its own named volume. Claude reaches app environments directly over the internal Compose network via the control API. It never touches Docker directly.
+Each application environment is a pair of containers: a Go app container exposing a thin HTTP control API, and a dedicated Mongo instance with its own named volume. Claude reaches app environments directly over the internal Compose network via the control API. It never touches Docker directly.
 
 ```
-claude ──── HTTP ──────────────────► app-1 (control API)
-       ──── HTTP ──────────────────► app-2 (control API)
+claude ──── HTTP ──────────────────► app-1 (control API :8080)
+       ──── HTTP ──────────────────► app-2 (control API :8080)
        ──── MCP  ──► forge (mcp) ──► docker.sock
                           │
                           └──► spawns: app-N + mongo-N + volume
@@ -24,27 +24,31 @@ claude ──── HTTP ──────────────────�
 
 ## Demo
 
-Three CLI apps built autonomously by Claude across isolated environments:
+Three apps built autonomously by Claude across isolated environments:
 
-![Environments](docs/environments.png)
-*Claude managing three live environments simultaneously*
+![Environments](docs/claude-cli-app-summary.png)
+*Three live environments — Todo App, Weather App, and Calculator running simultaneously*
 
-![Test Results](docs/tests.png)
-*35 tests across all three apps — all green*
+![Todo App](docs/claude-todo-app.png)
+*Todo App (app-1) — MongoDB-backed, filter by status, keyboard shortcuts*
 
-![Todo CLI](docs/todo.png)  
-*Todo CLI running in app-2, built and tested by Claude*
+![Weather App](docs/claude-weather-app.png)
+*Weather App (app-2) — 10 cities, glassmorphism dark UI*
 
+![Calculator](docs/claude-calculator-app.png)
+*Calculator (app-3) — iOS-style, full keyboard support*
+
+---
 
 ## Architecture
 
 ### Services
 
-**claude** — Claude Code agent container. Authenticates via CLI login flow. Communicates with app environments over HTTP using the control API secret injected at runtime. Communicates with Forge via MCP.
+**claude** — Claude Code agent container. Authenticates via CLI login flow. Communicates with app environments over HTTP using `Authorization: Bearer` with the shared secret injected at runtime. Communicates with Forge via MCP (JSON-RPC 2.0 over HTTP).
 
-**forge** — The MCP server and Docker control plane. Exposes MCP tools and a REST API wrapping Docker CLI calls. Owns the spawn gate — enforces environment caps and sequential naming. 
+**forge** — The MCP server and Docker control plane. Exposes a compliant MCP HTTP endpoint and a REST convenience API. Owns the spawn gate — enforces environment caps and sequential naming. Written in Go.
 
-**app-N** — Ephemeral Node environments spawned by Forge. Each exposes a control API with four endpoints: `/write`, `/read`, `/exec`, `/tree`. Auth via shared secret injected at spawn time. Paired with a dedicated Mongo instance.
+**app-N** — Ephemeral Go environments spawned by Forge. Each exposes a control API on port 8080 with four endpoints: `/write`, `/read`, `/exec`, `/tree`. Authenticated via `Authorization: Bearer`. Paired with a dedicated Mongo instance and mapped to a host port (`localhost:900N`) for browser inspection.
 
 **mongo-N** — Dedicated Mongo instance per app environment. Connected to its app container on the internal network. Backed by a named volume that persists until the environment is explicitly torn down.
 
@@ -52,9 +56,9 @@ Three CLI apps built autonomously by Claude across isolated environments:
 
 ## Forge API
 
-### MCP tools
+### MCP
 
-Claude interacts with Forge via MCP over HTTP. Three tools are exposed:
+Claude interacts with Forge via a compliant MCP HTTP transport (JSON-RPC 2.0). The `/mcp` endpoint handles the full protocol lifecycle: `initialize`, `tools/list`, and `tools/call`.
 
 | Tool | Description |
 |------|-------------|
@@ -64,29 +68,36 @@ Claude interacts with Forge via MCP over HTTP. Three tools are exposed:
 
 ### REST endpoints
 
+Available for direct inspection and scripting:
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/health` | Liveness check |
-| `GET` | `/mcp` | MCP tool manifest |
-| `POST` | `/mcp` | MCP tool invocation |
+| `POST` | `/mcp` | MCP JSON-RPC endpoint (Claude uses this) |
+| `GET` | `/mcp` | MCP SSE stream for server-initiated messages |
 | `GET` | `/environments` | List all live environments |
 | `POST` | `/environments/spawn` | Spawn a new environment |
 | `DELETE` | `/environments/:id` | Tear down an environment and its volume |
 
-Environments are labeled at spawn time (`platform.env=true`, `platform.role=app|mongo`, `platform.id=N`) so Forge can introspect live state directly from Docker — no external registry needed. ID assignment filters by `platform.role=app` only, preventing mongo containers from causing naming collisions.
+Environments are labeled at spawn time (`platform.env=true`, `platform.role=app|mongo`, `platform.id=N`) so Forge can introspect live state directly from Docker — no external registry needed.
 
 ---
 
 ## App control API
 
-Each app environment exposes a control API on port 3000 authenticated via `x-secret` header.
+Each app environment exposes a control API on port 8080, authenticated via `Authorization: Bearer $CONTROL_API_SECRET`.
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/write` | Write a file at a given path |
-| `GET` | `/read` | Read a file |
-| `POST` | `/exec` | Run a shell command, returns stdout/stderr |
-| `GET` | `/tree` | List all files in the container |
+| Method | Endpoint | Body / Params | Description |
+|--------|----------|---------------|-------------|
+| `GET` | `/health` | — | Liveness check |
+| `POST` | `/write` | `{ "filepath": "", "content": "" }` | Write a file — restricted to `/app` |
+| `GET` | `/read` | `?filePath=` | Read a file |
+| `POST` | `/exec` | `{ "command": "" }` | Run a command (space-separated args, no shell) |
+| `GET` | `/tree` | `?root=` | List files under a directory (default `/app`) |
+
+**Security constraints:**
+- `/write` rejects any path outside `/app` (path traversal protected)
+- `/exec` uses direct `execve` — no shell, no pipes, no redirects. Commands are space-split into argv.
 
 ---
 
@@ -101,7 +112,7 @@ Each app environment exposes a control API on port 3000 authenticated via `x-sec
 Clone the repo and create your `.env` from the example:
 
 ```bash
-git clone https://github.com/yourname/forgeyard.git
+git clone https://github.com/CjHubber/Forgeyard.git
 cd forgeyard
 cp .env.example .env
 ```
@@ -116,24 +127,45 @@ Fill in `.env`:
 
 ```
 CONTROL_API_SECRET=your_secret_here
-COMPOSE_NETWORK=forgeyard_internal
-APP_IMAGE=forgeyard-app
+```
+
+### Build the app image
+
+The app image is a build-only service (it doesn't start automatically):
+
+```bash
+docker compose build
 ```
 
 ### Run
 
 ```bash
-docker compose up --build
+docker compose up
 ```
 
 On first run, exec into the Claude container and complete the auth flow:
 
 ```bash
-docker compose exec -it claude /bin/bash
+docker exec -it forgeyard-claude-1 bash
 claude
 ```
 
-Follow the browser auth flow. Once authenticated Claude will have access to the Forge MCP tools and full context of the platform via `CLAUDE.md`.
+Follow the browser auth flow. Once authenticated Claude will have access to the Forge MCP tools and full platform context via `CLAUDE.md`.
+
+### Tear down
+
+Stop the platform:
+```bash
+docker compose down
+```
+
+Full nuke (removes all spawned environments and volumes):
+```bash
+docker compose down && \
+docker rm -f $(docker ps -aq --filter "label=platform.env=true") 2>/dev/null; \
+docker volume rm $(docker volume ls -q | grep mongo) 2>/dev/null; \
+echo "Done"
+```
 
 ---
 
@@ -142,9 +174,9 @@ Follow the browser auth flow. Once authenticated Claude will have access to the 
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `CONTROL_API_SECRET` | Yes | Shared secret between Claude, Forge, and app containers |
-| `COMPOSE_NETWORK` | Yes | Internal network name — matches your project directory name |
-| `APP_IMAGE` | Yes | App base image name built by Compose |
 | `MAX_ENVS` | No | Max concurrent environments (default: 5) |
+
+`COMPOSE_NETWORK` and `APP_IMAGE` are hardcoded in `compose.yml` (`forgeyard_internal` and `forgeyard-app`) and don't need to be set in `.env`.
 
 ---
 
@@ -153,23 +185,29 @@ Follow the browser auth flow. Once authenticated Claude will have access to the 
 ```
 forgeyard/
 ├── app/
-│   ├── Dockerfile        # node:20-slim, curl, control API
-│   ├── index.js          # Control API — write, read, exec, tree
-│   └── package.json
+│   ├── .dockerignore
+│   ├── Dockerfile        # Multi-stage Go build — Alpine runtime
+│   ├── main.go           # Control API — write, read, exec, tree
+│   ├── go.mod
+│   └── go.sum
 ├── claude/
 │   ├── CLAUDE.md         # Platform context injected at Claude startup
-│   ├── Dockerfile        # node:20, curl, Claude Code, MCP config
-│   └── settings.json     # MCP server config — copied to /root/.claude/settings.json
+│   ├── Dockerfile        # node:20, Claude Code CLI
+│   └── settings.json     # MCP server config — forge at http://mcp:3000/mcp
+├── docs/
+│   ├── claude-calculator-app.png
+│   ├── claude-cli-app-summary.png
+│   ├── claude-todo-app.png
+│   └── claude-weather-app.png
 ├── mcp/
-│   ├── Dockerfile        # node:20-slim, curl, docker CLI
-│   ├── index.js          # Forge MCP server and Docker control plane
-│   └── package.json
-├── .env
+│   ├── Dockerfile        # Multi-stage Go build — Alpine runtime with docker-cli
+│   ├── main.go           # Forge MCP server — JSON-RPC 2.0 + Docker control plane
+│   ├── go.mod
+│   └── go.sum
 ├── .env.example
 ├── .gitignore
 └── compose.yml
 ```
-
 
 ---
 
@@ -177,36 +215,30 @@ forgeyard/
 
 **Host is fully protected.** No socket mounting on Claude, no bind mounts to the host filesystem. The host runs Docker and nothing else.
 
-**Claude never touches Docker infrastructure.** Forge owns all privileged operations. Claude declares intent via MCP tools or REST; Forge acts on it.
+**Claude never touches Docker directly.** Forge owns all privileged operations. Claude declares intent via MCP tools; Forge acts on it.
+
+**Compliant MCP transport.** The Forge server implements the full MCP HTTP protocol — JSON-RPC 2.0 lifecycle (initialize → tools/list → tools/call) with SSE support. Claude connects to it as a standard MCP server.
+
+**No shell in the control API.** `/exec` uses `execve` directly — no `sh -c`, no pipes, no redirects. This limits Claude's ability to chain commands or exfiltrate data through shell features.
+
+**Write path restriction.** `/write` cleans and validates all paths against `/app` before touching the filesystem, blocking path traversal attempts.
 
 **Spawn gate.** Forge enforces a configurable environment cap before executing any spawn. A 429 is returned if the cap is reached, preventing runaway agent behavior.
 
-**Collision-safe ID assignment.** Environment IDs are derived by inspecting only app-role containers, not mongo containers. This prevents ID collisions when multiple environments exist.
+**Host port mapping.** Each spawned app container is mapped to a deterministic host port (`localhost:900N`). Returned in spawn responses and list output so environments are directly accessible in a browser.
+
+**Collision-safe ID assignment.** Environment IDs are derived by inspecting only app-role containers. This prevents ID collisions when multiple environments exist.
 
 **No external registry.** Environment state is derived directly from Docker via labeled container introspection. No database, no sidecar, no sync issues.
 
-**Control API over volumes.** Cross-container file operations go through the HTTP control API, not shared volumes or SSH. Cleaner, auditable, and consistent with the HTTP-only communication model.
-
 **Per-environment Mongo.** Each app environment gets its own Mongo instance and named volume. Environments are fully isolated from each other.
 
-**Secret injection at runtime.** The control API secret is passed to Claude and app containers via environment variables at compose time — Claude can authenticate directly against app container control APIs without routing through Forge.
+**Secret injection at runtime.** The control API secret is passed to app containers at spawn time via environment variable. Claude authenticates directly against app containers — requests don't route through Forge.
 
 **Platform context via CLAUDE.md.** Claude reads `CLAUDE.md` at startup, giving it full awareness of the Forge API surface, control API endpoints, and expected workflow without requiring manual instruction each session.
 
 ---
 
-## Known issues
-
-**Duplicate app-1 on first spawn.** The compose `app` service definition builds and tags the base image but also starts an `app-1` container. When Claude spawns its first environment it collides with that name. Teardown the compose app container before letting Claude spawn, or rename the compose service to avoid the conflict. This will be resolved in a follow-up.
-
 ## Security notice
 
-Forgeyard is a local development tool and is not ready for production use. 
-The control API secret is a shared static token, the Docker socket is mounted 
-into the orchestration layer, the endpoints still use 'x-header*' authorization and spawned containers run without resource limits 
-or network egress restrictions. Do not expose this to the internet or run it in 
-a multi-tenant environment.
-
-No seriously. The Docker socket mounted into the Forge container is accessible to Claude via 
-the /exec endpoint on the MCP server's filesystem. Claude can potentially 
-discover and interact with Docker directly if prompted to do so.
+Forgeyard is a local development tool and is not ready for production use. Spawned containers run without resource limits or network egress restrictions. The Docker socket is mounted into the Forge container — do not expose Forge to untrusted callers. Do not run this in a multi-tenant environment or expose it to the internet.
