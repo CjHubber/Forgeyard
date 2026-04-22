@@ -112,7 +112,7 @@ Each app environment exposes a control API on port 8080, authenticated via `Auth
 Clone the repo and create your `.env` from the example:
 
 ```bash
-git clone https://github.com/yourname/forgeyard.git
+git clone https://github.com/CjHubber/Forgeyard.git
 cd forgeyard
 cp .env.example .env
 ```
@@ -185,7 +185,8 @@ echo "Done"
 ```
 forgeyard/
 ├── app/
-│   ├── Dockerfile        # Multi-stage Go build — Alpine runtime with Node.js + npm
+│   ├── .dockerignore
+│   ├── Dockerfile        # Multi-stage Go build — Alpine runtime
 │   ├── main.go           # Control API — write, read, exec, tree
 │   ├── go.mod
 │   └── go.sum
@@ -193,12 +194,16 @@ forgeyard/
 │   ├── CLAUDE.md         # Platform context injected at Claude startup
 │   ├── Dockerfile        # node:20, Claude Code CLI
 │   └── settings.json     # MCP server config — forge at http://mcp:3000/mcp
+├── docs/
+│   ├── claude-calculator-app.png
+│   ├── claude-cli-app-summary.png
+│   ├── claude-todo-app.png
+│   └── claude-weather-app.png
 ├── mcp/
 │   ├── Dockerfile        # Multi-stage Go build — Alpine runtime with docker-cli
 │   ├── main.go           # Forge MCP server — JSON-RPC 2.0 + Docker control plane
 │   ├── go.mod
 │   └── go.sum
-├── .env
 ├── .env.example
 ├── .gitignore
 └── compose.yml
