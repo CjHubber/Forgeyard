@@ -12,6 +12,8 @@ services:
     build: ./mcp
     networks:
       - internal
+    ports:
+      - "3000:3000"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
@@ -22,8 +24,8 @@ services:
   app:
     build: ./app
     image: forgeyard-app
-    networks:
-      - internal
+    profiles:
+      - template
 
 networks:
   internal:
